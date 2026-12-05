@@ -70,6 +70,14 @@ int parse_file(FILE *file, TaskList *tasks) {
                TABs only AFTER closing the previous task. */
             if (have_text && (saw_blank || indent != previous_indent)) {
                 if (add_task(tasks, start, pos, tabs_before) != 0) goto error;
+                if (!saw_blank) {
+                    /* Only the leading space/TAB prefix is consumed by GNU's
+                       get_indent lookahead, not tabs inside the next line. */
+                    for (ssize_t i = 0; i < nread &&
+                         (line[i] == ' ' || line[i] == '\t'); ++i)
+                        if (line[i] == '\t')
+                            tasks->items[tasks->count - 1].tabs_in_lookahead = true;
+                }
                 tabs_before = tabs_before || tabs_in_current_task;
                 tabs_in_current_task = false;
                 start = pos;

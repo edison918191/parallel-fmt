@@ -13,6 +13,8 @@ typedef struct {
     /* Whether earlier input bytes contain a TAB character.
        This is a raw-input snapshot, not a full GNU fmt state snapshot. */
     bool tabs_before;
+    /* GNU reads the next line's indentation before emitting this paragraph. */
+    bool tabs_in_lookahead;
 } Task;
 
 typedef struct {

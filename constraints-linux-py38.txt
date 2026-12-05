@@ -1,0 +1,15 @@
+# Installed versions verified on Ubuntu 20.04 x86_64 / CPython 3.8.10.
+# Optional: pip install -r requirements.txt -c constraints-linux-py38.txt
+matplotlib==3.7.5
+numpy==1.24.4
+contourpy==1.1.1
+cycler==0.12.1
+fonttools==4.57.0
+kiwisolver==1.4.7
+packaging==26.2
+Pillow==7.0.0
+pyparsing==2.4.6
+python-dateutil==2.9.0.post0
+six==1.14.0
+importlib-resources==6.4.5
+zipp==3.20.2

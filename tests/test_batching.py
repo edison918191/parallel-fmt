@@ -38,7 +38,9 @@ def main():
                 reference = run(data, ['-w', str(width)])
                 if args.baseline:
                     old = subprocess.check_output([args.baseline, '-w', str(width), str(path)], timeout=30)
-                    assert old == reference
+                    if old != reference:
+                        gnu = subprocess.check_output(['fmt', '-w', str(width), str(path)], timeout=30)
+                        assert reference == gnu, 'difference from historical baseline is not a GNU correctness fix'
                     checks += 1
                 for j in (1, 2, 4, 8):
                     for mode in ('single', 'fixed', 'adaptive'):

@@ -18,6 +18,9 @@ parallel_fmt
 # Python cache
 __pycache__/
 *.pyc
+.venv/
+.pytest_cache/
+/benchmarks/runs/
 
 # macOS
 .DS_Store

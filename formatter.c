@@ -504,7 +504,7 @@ format_task (const Task *task, const char *bytes, int width,
 
   cursor = (const unsigned char *) bytes;
   limit = cursor + (size_t) (task->end - task->start);
-  tabs = false;
+  tabs = task->tabs_before;
   max_width = width;
   goal_width = width * (2 * (100 - LEEWAY) + 1) / 200;
 
@@ -524,6 +524,10 @@ format_task (const Task *task, const char *bytes, int width,
       do
         c = get_line (c);
       while (c != EOF && c != '\n' && in_column == first_indent);
+      /* A task boundary hides GNU's read of the following indentation.
+         Apply that state only here: earlier buffer flushes must not see it. */
+      if (c == EOF && task->tabs_in_lookahead)
+        tabs = true;
       (word_limit - 1)->period = (word_limit - 1)->final = true;
       fmt_paragraph ();
       put_paragraph (word_limit);
