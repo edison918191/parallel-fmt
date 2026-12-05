@@ -21,3 +21,19 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Scheduler test executables
+/tests/test_batch_selector
+/tests/test_pipeline
+
+# Thread-scaling runs and baseline build artifacts
+/benchmarks/thread_scaling/
+/benchmarks/**/original_fmt
+/benchmarks/**/baseline_source/
+
+# Generated experiment results and historical build/source snapshots
+/benchmarks/results/
+/benchmarks/confirmation/
+/benchmarks/thread_scaling_smoke/
+/benchmarks/phase2/
+/benchmarks/final_eval/20*/

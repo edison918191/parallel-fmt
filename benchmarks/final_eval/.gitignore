@@ -1,0 +1,5 @@
+# Large regenerable inputs / outputs and frozen executables remain on disk.
+**/inputs/*.txt
+**/correctness_outputs/*.out
+**/build/boundary_fmt
+**/build/task_count
