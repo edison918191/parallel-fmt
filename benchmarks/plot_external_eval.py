@@ -63,13 +63,13 @@ def plot(out):
             d=dmap.get(r['config_hash'],{});labels.append(r['workload']+'\n'+r['variant'])
             panels[0].append(float(r['median_s']));panels[1].append(float(d.get('gp_jobs') or d.get('batches') or 'nan'))
             lower.append(float(r['median_s'])-float(r['q25_s']));upper.append(float(r['q75_s'])-float(r['median_s']))
-            panels[2].append(float(d.get('observed_max_concurrency') or d.get('workers_assigned') or 'nan'));panels[3].append(float(r['cpu_cores_mean'] or 'nan'))
-        for i,(ax,values,title) in enumerate(zip(axes.flat,panels,['Elapsed seconds','External jobs / internal batches (distinct units)','GP observed job overlap / workers assigned tasks','Measured CPU cores mean (GP omitted)'])):
+            panels[2].append(float(d.get('observed_max_concurrency') or d.get('executors_assigned') or d.get('workers_assigned') or 'nan'));panels[3].append(float(r['cpu_cores_mean'] or 'nan'))
+        for i,(ax,values,title) in enumerate(zip(axes.flat,panels,['Elapsed seconds','External jobs / internal batches (distinct units)','GP job overlap / formatting executors (may include main)','Measured CPU cores mean (GP omitted)'])):
             ax.bar(range(len(labels)),values,yerr=[lower,upper] if i==0 else None,capsize=2);ax.set_xticks(range(len(labels)));ax.set_xticklabels(labels,rotation=80,fontsize=7);ax.set_title(title)
         source=[]
         for r in partition:
             d=dmap.get(r['config_hash'],{})
-            source.append(dict(r,**{k:d.get(k,'') for k in ('parser_tasks','batches','workers_assigned','gp_jobs','observed_max_concurrency','record_warnings')}))
+            source.append(dict(r,**{k:d.get(k,'') for k in ('parser_tasks','batches','workers_assigned','executors_assigned','worker_threads','gp_jobs','observed_max_concurrency','record_warnings')}))
         phase='post-pilot G/GP default+tuned/F/A interleaved phase' if part_experiment=='partition_matched' else 'initial default-only phase; later tuned GP rows are not plotted'
         save(fig,'partitioning',source,f'{phase}; experiment={part_experiment}; seed43; G is serial, others W8/Q16 where applicable; {meta["args"]["aux_size_mib"]}MiB canonical-word target; count and CPU panels are separate; diagnostics.csv is from separate runs')
     if checks:

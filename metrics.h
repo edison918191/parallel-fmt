@@ -1,6 +1,7 @@
 #ifndef METRICS_H
 #define METRICS_H
 #include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <time.h>
@@ -13,6 +14,9 @@ typedef struct {
 } WorkerMetrics;
 
 typedef struct {
+    const char *pipeline;
+    bool inline_execution;
+    size_t requested_workers;
     uint64_t start_ns, end_ns, parse_done_ns, dispatch_done_ns;
     uint64_t parse_ns, spool_ns, input_read_ns, batch_select_ns, submit_ns;
     uint64_t writer_wait_ns, writer_write_ns, writer_retire_ns, flush_ns;

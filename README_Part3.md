@@ -14,13 +14,16 @@ development tools.
 | --- | --- |
 | `parallel_fmt.c` | Parse options, prepare input, create workers, submit batches, drain output, and clean up. |
 | `parser.c` / `parser.h` | Produce ordered task ranges and formatting context. |
-| `formatter.c` / `formatter.h` | Format one task using private thread-local state. |
+| `formatter.c` / `formatter.h` | Format each task into a batch buffer using private thread-local state. |
+| `buffer.h` | Checked input/output buffer growth and cache-retention limit. |
 | `scheduler.c` / `scheduler.h` | Select batch sizes, manage the bounded ring, assign work, and publish completion. |
 | `writer.c` / `writer.h` | Wait for the next batch in input order, write its results, and retire its slot. |
 | `metrics.c` / `metrics.h` | Collect optional pipeline and per-worker diagnostics. |
 
-The main thread parses the input before dispatching work. Nonseekable input,
-such as a pipe, is saved in a temporary file so task ranges can be read later.
+The default `--pipeline stream` parses incrementally from a 32KiB read block,
+retaining one pending task and the following indentation prefix. Parsing and
+worker formatting overlap; pipes need no temporary file. `--pipeline eager`
+retains the full task-list and reread path, including temporary spooling for pipes.
 The main thread is both the sole submitter and the ordered writer. Workers may
 finish out of order; output is emitted in original batch and task order.
 
@@ -30,14 +33,16 @@ These metadata travel with every task through every batch policy.
 
 The ring bounds outstanding batches, including completed batches awaiting
 output. Its capacity is measured in batches, so it is not a fixed byte limit.
-The complete parser task list is also retained in memory.
+Only eager mode retains the complete parser task list. A task remains indivisible: a
+continuous paragraph, a large indentation prefix, pending input, and output can
+still grow with the largest task. Streaming is not a constant-memory guarantee.
 
 ## Build and run
 
 Validated on Ubuntu 20.04.6 x86_64 with GCC 9.4.0, Python 3.8.10, GNU fmt
 8.30, GNU Parallel 20161222 and GNU time 1.7. Other Linux distributions and
 architectures, including WSL2, remain unvalidated. Native Windows/macOS are
-outside this workflow. `open_memstream`, POSIX `off_t` and Pthreads require
+outside this workflow. POSIX `off_t` and Pthreads require
 the feature macros and thread flags in the Makefile.
 
 From the project root, check dependencies, then build from source:
@@ -45,6 +50,9 @@ From the project root, check dependencies, then build from source:
 ```sh
 ./setup.sh
 make clean && make
+# Optional portable compiler optimization profile (-O3):
+make performance
+./parallel_fmt_fast -j 8 --batch adaptive tests/input.txt
 ./parallel_fmt -j 4 -w 40 tests/input.txt
 ./parallel_fmt -j 8 --batch fixed --batch-size 16 tests/input.txt
 ./parallel_fmt -j 8 --batch adaptive --target-bytes 16384 --queue-size 16 tests/input.txt
@@ -65,14 +73,17 @@ The compiler, preprocessor, compile/link flags and libraries are configurable vi
 `-march=native` or prebuilt binary is required.
 
 The defaults are 4 workers, width 75, dynamic scheduling, one task per batch,
-and a queue capacity of twice the worker count. `--batch-size` defaults to 32
+and a queue capacity of twice the worker count. Input preparation defaults to
+`--pipeline stream`; use `--pipeline eager` for the full-parse path. `--batch-size` defaults to 32
 and `--target-bytes` to 16384. Use `./parallel_fmt --help` for the option list.
 
 ## Scheduling and batch policies
 
 `--scheduler dynamic` lets an available worker claim the next batch.
 `--scheduler static` assigns batch IDs cyclically to workers using
-`batch_id % worker_count`. Both preserve ordered output.
+`batch_id % worker_count`. Static workers have individual work condition
+variables, so submission signals its owner. Stop wakes every waiter. Both
+preserve ordered output.
 
 | `--batch` | Selection rule |
 | --- | --- |
@@ -103,10 +114,27 @@ Formatting and output writes run outside the scheduler lock. When the ring is
 full, the main thread writes and retires the oldest batch before preparing more
 work.
 
+Each submitted batch owns one contiguous input arena and one output arena.
+Workers call `format_task_into()` separately for every task, resetting TLS
+formatting state each time and appending bytes directly to the batch output.
+The writer emits the combined output with one `fwrite`; GNU line-breaking costs
+and flush rules are unchanged. The allocation-returning `format_task()` API remains
+available for callers. `buffer.h` provides checked geometric buffer growth.
+
+Stream mode can reuse retired ring-slot storage while all observed tasks are
+at most 256 bytes. Observing a larger task disables further admission for that
+input. Retention requires each Job/input/output allocation to fit the 16KiB
+`FMT_CACHE_LIMIT`, for at most three such allocations per slot. This is a cache
+retention limit, not an active-allocation or process RSS limit.
+
+Workers start when the first batch is ready. Empty input starts no workers. If
+EOF establishes that the entire input fits one batch, main executes that batch
+through the same submit/claim/complete/write lifecycle without starting Pthreads.
+
 A successful submission transfers the batch to the scheduler and clears the
 caller's batch descriptor. A failed submission leaves ownership with the
-caller. Workers release task input after formatting; the writer releases output
-and batch storage when retiring a batch. Error handling stops the scheduler,
+caller. Workers release uncached task input after formatting; retirement either retains
+eligible storage or frees input, output and Job storage. Error handling stops the scheduler,
 wakes waiters, and joins started workers before destroying shared storage.
 
 ## Runtime diagnostics
@@ -120,6 +148,14 @@ wakes waiters, and joins started workers before destroying shared storage.
 standard error. `--stats-detail` writes a JSON record with pipeline timing,
 wait observations, per-worker activity, and outstanding input-byte accounting.
 Formatted text stays on standard output. Detailed timing is opt-in.
+
+JSON schema 2 adds `pipeline`, `requested_workers`, `worker_threads`, and
+`inline_execution`. For inline execution, `worker_threads` is zero and the legacy
+`workers` array contains the main executor. For empty input it is empty. In
+stream mode, `parse_ns` accumulates interleaved parsing/read time;
+`input_read_ns` covers input-arena assembly. `worker_format_ns` covers batch
+formatting and input cleanup, rather than CPU time or formatter-only time.
+These timing scopes differ from schema 1 and must not be pooled blindly.
 
 Worker times overlap and should not be added to obtain end-to-end runtime.
 Wait observations include synchronization overhead; outstanding input bytes
@@ -138,7 +174,8 @@ python3 tests/test_tab_state.py
 ```
 
 `make test` covers parser context, formatting regression, deterministic batch
-selection, ordered pipeline behavior, batching, and GNU compatibility checks.
+selection, ordered pipeline behavior, exact stream/full-parser equivalence,
+pre-EOF pipe progress, inline execution, batching, and GNU compatibility checks.
 `make test-faults` exercises failure handling with allocation/thread/I/O fault
 injection and sanitizers. These tools require Python 3; fault tests also use
 GCC sanitizer and linker-wrapper support.
@@ -257,6 +294,7 @@ references its historical datasets. Use the new wrapper for clean reproduction.
 | `benchmarks/run_external_eval.py` | Freeze sources/tools/inputs, check outputs, run interleaved measurements, and select pilot blocks. |
 | `benchmarks/audit_external_eval.py` | Verify hashes, sample eligibility, repeats, diagnostics, and real GP joblogs. |
 | `benchmarks/plot_external_eval.py` | Export figures, captions, and underlying CSV data. |
+| `benchmarks/run_optimization.py` / `plot_optimization.py` | Compare explicit frozen candidates and export matched wall-time/RSS/speedup figures; see [protocol](benchmarks/README_optimization.md). |
 | `benchmarks/check_gp_records.py` | Check actual GP record splitting and cross-record formatting state. |
 | `benchmarks/baselines/original/` | Supply pinned original Pthreads source and its hash manifest for offline rebuilding. |
 
@@ -264,4 +302,61 @@ This milestone fixes cross-task Tab history and indentation lookahead, adds
 strict whitespace regressions, makes compiler flags configurable, includes a
 verified original-source snapshot, and adds portable setup/test/smoke/benchmark/
 environment wrappers with a fresh external-baseline runner and audit/plot tools.
-No new scheduling algorithm or independent Writer thread was introduced.
+The optimized runtime adds streaming input, contiguous batch storage, bounded
+small-buffer reuse, lazy worker startup and static owner signaling. An independent
+Writer thread is not part of the runtime. Default scheduling and batch policies
+retain their existing definitions. Larger `--batch-size` values are explicit
+throughput/memory tradeoffs; they do not change the default of 32.
+
+
+## Part 3 update: streaming runtime and evaluation tools
+
+This update extends the Scheduler/Writer implementation across the input,
+formatting and storage paths while preserving Task boundaries, formatting-state
+snapshots and ordered output.
+
+- **Streaming input:** `ParserStream` reads in 32KiB blocks and carries one pending
+  Task plus indentation lookahead. `--pipeline stream` is the default;
+  `--pipeline eager` retains full parsing/rereading and also uses batch arenas.
+- **Batch storage:** each batch owns contiguous input and output arenas.
+  `format_task_into()` initializes each Task independently and appends directly
+  to batch output; the main-thread Writer emits one combined result per batch.
+  `buffer.h` checks allocation growth and overflow.
+- **Storage reuse and execution:** eligible small ring-slot buffers can be reused
+  within the cache-retention limit. Workers start after the first batch is ready;
+  empty input starts no workers, and an entire single-batch input runs on main.
+  Static submission signals its cyclic owner through a dedicated condition
+  variable; stopping wakes all owners.
+- **Diagnostics and build:** schema 2 distinguishes requested workers, actual
+  worker threads and inline execution, with documented timing scopes. The
+  external runner, audit and plot tools understand these fields. Ordinary make
+  remains O2; `make performance` builds the optional O3 executable.
+- **Regression coverage:** `test_stream_parser.c` checks exact ranges, context
+  and bytes against the full parser. `test_stream_pipeline.py` checks pre-EOF
+  pipe output, queue bounds and inline executor metadata. Fault injection covers
+  both pipelines, reachable allocations and partial static-CV initialization.
+
+The new analysis tools operate on explicit binaries or archived campaigns:
+
+| Tool | Program responsibility |
+| --- | --- |
+| `benchmarks/run_optimization.py` | Check GNU output, warm up and interleave explicit candidate configurations; record hashes, raw timings and summaries. |
+| `benchmarks/plot_optimization.py` | Export timing, matched-speedup and process-RSS figures from recorded summaries. |
+| `benchmarks/prepare_presentation_final.py` | Audit archived inputs, source/binary identities, correctness, repeat sets, medians and IQR; export figure CSVs and provenance. |
+| `benchmarks/plot_presentation_final.py` | Read the exported CSVs and produce English PNG/SVG/PDF figures, vector diagrams and a contact sheet; check text bounds before export. |
+
+```sh
+make
+make performance
+make test
+make test-faults
+python3 benchmarks/run_optimization.py --help
+python3 benchmarks/prepare_presentation_final.py benchmarks/presentation_final/NEW_RUN
+python3 benchmarks/plot_presentation_final.py benchmarks/presentation_final/NEW_RUN
+```
+
+Presentation preparation requires the local archived campaigns named in the
+script. Experiment datasets and generated reports/figures are separate artifacts;
+the C build and runtime tests do not depend on them. A new output directory is
+required, or explicit `--refresh` to replace generated preparation files.
+Plotting leaves archival result directories unchanged.

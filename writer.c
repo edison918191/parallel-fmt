@@ -6,7 +6,10 @@ int writer_next(Scheduler *s, FILE *output) {
     if (!b) return ECANCELED;
     if (b->error) return b->error;
     uint64_t start = s->detail ? metrics_now() : 0;
-    for (size_t i = 0; i < b->count; ++i) {
+    if (b->output_storage) {
+        if (fwrite(b->output_storage, 1, b->output_length, output) != b->output_length)
+            return errno ? errno : EIO;
+    } else for (size_t i = 0; i < b->count; ++i) {
         Job *j = &b->jobs[i];
         if (fwrite(j->output, 1, j->length, output) != j->length)
             return errno ? errno : EIO;

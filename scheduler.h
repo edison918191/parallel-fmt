@@ -17,6 +17,11 @@ typedef struct {
 } Job;
 typedef struct {
     Job *jobs;
+    size_t jobs_capacity, input_capacity, output_capacity;
+    char *input_storage;
+    char *output_storage;
+    size_t output_length;
+    bool reuse_allowed;
     size_t count, input_bytes, sequence;
     int error;
     bool ready;
@@ -32,6 +37,7 @@ typedef struct {
     size_t ready_count;
     SchedulerMode mode;
     size_t worker_count, *next_owned;
+    pthread_cond_t *owner_work;
 } Scheduler;
 
 /* All synchronization is internal. Main is the sole submitter and writer.
@@ -46,6 +52,8 @@ bool scheduler_full(Scheduler *s);
 bool scheduler_pending(Scheduler *s);
 /* Success transfers ownership and clears *batch; failure leaves it untouched. */
 int scheduler_submit(Scheduler *s, Batch *batch);
+/* Main-only: acquire cached buffers of an available ring slot. */
+int scheduler_take_buffers(Scheduler *s, Batch *batch);
 Batch *scheduler_claim(Scheduler *s);
 Batch *scheduler_claim_for(Scheduler *s, size_t worker_id, WorkerMetrics *worker);
 Batch *scheduler_claim_timed(Scheduler *s, WorkerMetrics *worker);
@@ -56,6 +64,7 @@ void scheduler_retire(Scheduler *s);
 /* Pure selector for deterministic tests. Returns an errno code on invalid ranges/overflow. */
 int batch_select(const Task *tasks, size_t remaining, BatchPolicy policy,
                  size_t queued, size_t capacity, size_t *count);
+int scheduler_limits(Scheduler *s, BatchPolicy policy, size_t *cap, size_t *budget);
 int scheduler_select(Scheduler *s, const Task *tasks, size_t remaining,
                      BatchPolicy policy, size_t *count);
 #endif

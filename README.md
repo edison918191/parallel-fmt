@@ -2,13 +2,16 @@
 
 A Linux Pthreads implementation of default-mode paragraph formatting, based on
 GNU Coreutils line-breaking logic. The main thread parses paragraph-aware tasks,
-dispatches batches to workers, and writes results in input order.
+dispatches batches to workers, and writes results in input order. The default
+streaming parser overlaps input preparation with formatting and accepts pipes
+without spooling. `--pipeline eager` retains the full-parse path.
 
 ## Quick start
 
 ```sh
 ./setup.sh
 make
+# Optional -O3 executable: make performance
 ./parallel_fmt -j 4 -w 80 --batch fixed --batch-size 32 tests/input.txt
 ./run_tests.sh
 ./run_smoke_test.sh

@@ -4,8 +4,11 @@
 void metrics_print(FILE *out, const PipelineMetrics *m, const WorkerMetrics *workers,
                    size_t count, size_t submitted, size_t claimed, size_t written,
                    size_t tasks, size_t max_batch, size_t queue_full, const char *scheduler) {
-    fprintf(out, "{\"schema\":1,\"scheduler\":\"%s\",\"elapsed_ns\":%" PRIu64,
+    fprintf(out, "{\"schema\":2,\"scheduler\":\"%s\",\"elapsed_ns\":%" PRIu64,
             scheduler, m->end_ns - m->start_ns);
+    fprintf(out, ",\"pipeline\":\"%s\",\"inline_execution\":%s,\"requested_workers\":%zu,\"worker_threads\":%zu",
+            m->pipeline ? m->pipeline : "eager", m->inline_execution ? "true" : "false",
+            m->requested_workers, m->inline_execution ? 0 : count);
 #define NS(name) fprintf(out, ",\"" #name "\":%" PRIu64, m->name)
     NS(parse_ns); NS(spool_ns); NS(input_read_ns); NS(batch_select_ns); NS(submit_ns);
     NS(writer_wait_ns); NS(writer_write_ns); NS(writer_retire_ns); NS(flush_ns); NS(hol_wait_ns);

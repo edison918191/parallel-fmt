@@ -40,6 +40,7 @@ def main():
     p.add_argument('--before',type=pathlib.Path)
     p.add_argument('--csv',type=pathlib.Path)
     p.add_argument('--quick',action='store_true')
+    p.add_argument('--pipeline',choices=['eager','stream'])
     a=p.parse_args();rows=[];failures=[]
     for index,(name,data) in enumerate(fixtures()):
         for width in (40,80,120):
@@ -51,6 +52,7 @@ def main():
                          (('dynamic','static')[index%2],('single','fixed','size','queue','adaptive')[index%5],(1,2,4,8,16)[index%5])]
             for s,m,w in configs:
                 cmd=[str(a.binary.resolve()),'-w',str(width),'-j',str(w),'--scheduler',s,'--batch',m,'--queue-size','3','--batch-size','4']
+                if a.pipeline:cmd+=['--pipeline',a.pipeline]
                 result=subprocess.run(cmd,input=data,capture_output=True,env=ENV,timeout=20)
                 actual=result.stdout;status='MATCH' if result.returncode==0 and actual==g else 'INVALID'
                 first=next((i for i,(x,y) in enumerate(zip(actual,g)) if x!=y),min(len(actual),len(g))) if actual!=g else ''

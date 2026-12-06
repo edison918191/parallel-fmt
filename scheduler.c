@@ -26,9 +26,20 @@ int scheduler_configure(Scheduler *s, SchedulerMode mode, size_t count) {
         (mode != SCHED_DYNAMIC && mode != SCHED_STATIC)) return EINVAL;
     if (s->submitted || s->next_owned) return EBUSY;
     if (mode == SCHED_STATIC) {
-        s->next_owned = calloc(count, sizeof(*s->next_owned));
-        if (!s->next_owned) return ENOMEM;
-        for (size_t i = 0; i < count; ++i) s->next_owned[i] = i;
+        if (count > SIZE_MAX / sizeof(pthread_cond_t)) return EOVERFLOW;
+        size_t *next = calloc(count, sizeof(*next));
+        pthread_cond_t *conditions = calloc(count, sizeof(*conditions));
+        if (!next || !conditions) { free(next); free(conditions); return ENOMEM; }
+        size_t initialized = 0;
+        for (; initialized < count; ++initialized) {
+            int error = pthread_cond_init(&conditions[initialized], NULL);
+            if (error) {
+                while (initialized) pthread_cond_destroy(&conditions[--initialized]);
+                free(next); free(conditions); return error;
+            }
+            next[initialized] = initialized;
+        }
+        s->next_owned = next; s->owner_work = conditions;
     }
     s->worker_count = count;
     s->mode = mode;
@@ -37,9 +48,11 @@ int scheduler_configure(Scheduler *s, SchedulerMode mode, size_t count) {
 
 void batch_destroy(Batch *b) {
     for (size_t i = 0; i < b->count; ++i) {
-        free(b->jobs[i].input);
+        if (!b->input_storage) free(b->jobs[i].input);
         free(b->jobs[i].output);
     }
+    free(b->output_storage);
+    free(b->input_storage);
     free(b->jobs);
     *b = (Batch){0};
 }
@@ -48,6 +61,7 @@ void scheduler_stop(Scheduler *s) {
     pthread_mutex_lock(&s->mutex);
     s->stopping = true;
     pthread_cond_broadcast(&s->work);
+    if (s->owner_work) for (size_t i = 0; i < s->worker_count; ++i) pthread_cond_broadcast(&s->owner_work[i]);
     pthread_cond_broadcast(&s->result);
     pthread_mutex_unlock(&s->mutex);
 }
@@ -56,6 +70,8 @@ void scheduler_destroy(Scheduler *s) {
     for (size_t i = 0; i < s->capacity; ++i) batch_destroy(&s->slots[i]);
     free(s->slots);
     free(s->next_owned);
+    if (s->owner_work) for (size_t i = 0; i < s->worker_count; ++i) pthread_cond_destroy(&s->owner_work[i]);
+    free(s->owner_work);
     pthread_cond_destroy(&s->result);
     pthread_cond_destroy(&s->work);
     pthread_mutex_destroy(&s->mutex);
@@ -85,6 +101,7 @@ int scheduler_submit(Scheduler *s, Batch *b) {
     else if (s->detail && b->input_bytes > SIZE_MAX - s->detail->outstanding_bytes) e = EOVERFLOW;
     else {
         Batch *slot = &s->slots[s->submitted % s->capacity];
+        if (slot->jobs || slot->input_storage || slot->output_storage) batch_destroy(slot);
         *slot = *b;
         slot->sequence = s->submitted++;
         s->task_count += b->count;
@@ -103,7 +120,7 @@ int scheduler_submit(Scheduler *s, Batch *b) {
             ++m->byte_hist[bin];
         }
         *b = (Batch){0};
-        if (s->mode == SCHED_STATIC) pthread_cond_broadcast(&s->work);
+        if (s->mode == SCHED_STATIC) pthread_cond_signal(&s->owner_work[slot->sequence % s->worker_count]);
         else pthread_cond_signal(&s->work);
     }
     pthread_mutex_unlock(&s->mutex);
@@ -122,7 +139,7 @@ Batch *scheduler_claim_for(Scheduler *s, size_t id, WorkerMetrics *w) {
     pthread_mutex_lock(&s->mutex);
     while (!s->stopping && !available(s, id)) {
         uint64_t start = w ? metrics_now() : 0;
-        pthread_cond_wait(&s->work, &s->mutex);
+        pthread_cond_wait(s->mode == SCHED_STATIC ? &s->owner_work[id] : &s->work, &s->mutex);
         if (w) {
             uint64_t end = metrics_now();
             uint64_t parsed = s->detail->parse_done_ns ? s->detail->parse_done_ns : end;
@@ -195,7 +212,14 @@ void scheduler_retire(Scheduler *s) {
     /* Completed worker no longer accesses this slot. Only main can reuse it. */
     Batch *b = &s->slots[s->written % s->capacity];
     size_t tasks = b->count, bytes = b->input_bytes;
-    batch_destroy(b);
+    if (b->reuse_allowed && b->jobs_capacity && b->jobs_capacity <= FMT_CACHE_LIMIT / sizeof(Job) && b->input_bytes <= FMT_CACHE_LIMIT && b->output_length <= FMT_CACHE_LIMIT && b->input_capacity <= FMT_CACHE_LIMIT && b->output_capacity <= FMT_CACHE_LIMIT) {
+        for (size_t i = 0; i < b->count; ++i) {
+            if (!b->input_storage) free(b->jobs[i].input);
+            free(b->jobs[i].output);
+        }
+        b->count = b->input_bytes = b->output_length = 0;
+        b->ready = false; b->error = 0;
+    } else batch_destroy(b);
     pthread_mutex_lock(&s->mutex);
     ++s->written;
     if (s->detail) {
@@ -206,9 +230,8 @@ void scheduler_retire(Scheduler *s) {
     pthread_mutex_unlock(&s->mutex);
 }
 
-int batch_select(const Task *tasks, size_t remaining, BatchPolicy p,
-                 size_t queued, size_t capacity, size_t *count) {
-    *count = 0;
+static int policy_limits(BatchPolicy p, size_t queued, size_t capacity,
+                         size_t *cap_out, size_t *budget_out) {
     if (!p.max_tasks || !p.target_bytes || !capacity ||
         p.mode < BATCH_SINGLE || p.mode > BATCH_QUEUE) return EINVAL;
     size_t cap = p.mode == BATCH_SINGLE ? 1 : p.max_tasks;
@@ -223,6 +246,16 @@ int batch_select(const Task *tasks, size_t remaining, BatchPolicy p,
         else if (queued >= capacity / 2 + capacity % 2)
             budget = budget > SIZE_MAX / 2 ? SIZE_MAX : budget * 2;
     }
+    *cap_out = cap; *budget_out = budget;
+    return 0;
+}
+
+int batch_select(const Task *tasks, size_t remaining, BatchPolicy p,
+                 size_t queued, size_t capacity, size_t *count) {
+    *count = 0;
+    size_t cap, budget;
+    int error = policy_limits(p, queued, capacity, &cap, &budget);
+    if (error) return error;
     size_t bytes = 0;
     while (*count < remaining && *count < cap) {
         const Task *t = &tasks[*count];
@@ -248,4 +281,27 @@ int scheduler_select(Scheduler *s, const Task *tasks, size_t remaining,
     }
     pthread_mutex_unlock(&s->mutex);
     return batch_select(tasks, remaining, p, queued, s->capacity, count);
+}
+
+int scheduler_limits(Scheduler *s, BatchPolicy p, size_t *cap, size_t *budget) {
+    pthread_mutex_lock(&s->mutex);
+    size_t queued = s->submitted - s->claimed;
+    if (s->detail && (p.mode == BATCH_ADAPTIVE || p.mode == BATCH_QUEUE)) {
+        size_t tier = !queued ? 0 : queued >= s->capacity / 2 + s->capacity % 2 ? 2 : 1;
+        ++s->detail->tiers[tier];
+    }
+    pthread_mutex_unlock(&s->mutex);
+    return policy_limits(p, queued, s->capacity, cap, budget);
+}
+
+int scheduler_take_buffers(Scheduler *s, Batch *batch) {
+    pthread_mutex_lock(&s->mutex);
+    int error = s->stopping ? ECANCELED : s->submitted - s->written == s->capacity ? EAGAIN : 0;
+    if (!error) {
+        Batch *slot = &s->slots[s->submitted % s->capacity];
+        *batch = *slot;
+        *slot = (Batch){0};
+    }
+    pthread_mutex_unlock(&s->mutex);
+    return error;
 }

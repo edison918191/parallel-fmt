@@ -40,3 +40,7 @@ __pycache__/
 /benchmarks/thread_scaling_smoke/
 /benchmarks/phase2/
 /benchmarks/final_eval/20*/
+
+/tests/test_stream_parser
+
+/parallel_fmt_fast

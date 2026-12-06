@@ -134,7 +134,16 @@ static _Thread_local bool tabs;
 static _Thread_local char parabuf[MAXCHARS], *wptr;
 static _Thread_local WORD word[MAXWORDS], *word_limit;
 static _Thread_local const unsigned char *cursor, *limit;
-static _Thread_local FILE *destination;
+static _Thread_local ByteBuffer *destination;
+static _Thread_local int output_error;
+static void emit_bytes(const void *data, size_t n) {
+  if (!output_error && buffer_append(destination, data, n))
+    output_error = errno ? errno : ENOMEM;
+}
+static void emit_byte(int c) {
+  unsigned char byte = (unsigned char)c;
+  emit_bytes(&byte, 1);
+}
 
 static int
 read_byte (void)
@@ -260,7 +269,7 @@ flush_paragraph (void)
 
   if (word_limit == word)
     {
-      fwrite (parabuf, sizeof *parabuf, wptr - parabuf, destination);
+      emit_bytes (parabuf, (size_t)(wptr - parabuf));
       wptr = parabuf;
       return;
     }
@@ -452,7 +461,7 @@ put_line (WORD *w, int indent)
     }
   put_word (w);
   last_line_length = out_column;
-  putc_unlocked ('\n', destination);
+  emit_byte ('\n');
 }
 
 /* Output to the task stream: the word W.  */
@@ -460,12 +469,7 @@ put_line (WORD *w, int indent)
 static void
 put_word (WORD *w)
 {
-  const char *s;
-  int n;
-
-  s = w->text;
-  for (n = w->length; n != 0; n--)
-    putc_unlocked (*s++, destination);
+  emit_bytes (w->text, (size_t)w->length);
   out_column += w->length;
 }
 
@@ -483,24 +487,22 @@ put_space (int space)
       if (out_column + 1 < tab_target)
         while (out_column < tab_target)
           {
-            putc_unlocked ('\t', destination);
+            emit_byte ('\t');
             out_column = (out_column / TABWIDTH + 1) * TABWIDTH;
           }
     }
   while (out_column < space_target)
     {
-      putc_unlocked (' ', destination);
+      emit_byte (' ');
       out_column++;
     }
 }
 
 int
-format_task (const Task *task, const char *bytes, int width,
-             char **output, size_t *length)
+format_task_into (const Task *task, const char *bytes, int width, ByteBuffer *output)
 {
-  destination = open_memstream (output, length);
-  if (!destination)
-    return -1;
+  destination = output;
+  output_error = 0;
 
   cursor = (const unsigned char *) bytes;
   limit = cursor + (size_t) (task->end - task->start);
@@ -513,7 +515,7 @@ format_task (const Task *task, const char *bytes, int width,
     {
       if (c == '\n')
         {
-          putc_unlocked ('\n', destination);
+          emit_byte ('\n');
           c = get_indent ();
           continue;
         }
@@ -534,14 +536,19 @@ format_task (const Task *task, const char *bytes, int width,
     }
   /* GNU emits a newline for a final line containing only spaces or tabs. */
   if (in_column)
-    putc_unlocked ('\n', destination);
-  int failed = ferror (destination);
-  if (fclose (destination) != 0 || failed)
-    {
-      free (*output);
-      *output = NULL;
-      errno = ENOMEM;
-      return -1;
-    }
+    emit_byte ('\n');
+  if (output_error) { errno = output_error; return -1; }
+  return 0;
+}
+
+int format_task(const Task *task, const char *bytes, int width,
+                char **output, size_t *length) {
+  ByteBuffer b = {0};
+  *output = NULL; *length = 0;
+  if (format_task_into(task, bytes, width, &b) || buffer_reserve(&b, 1)) {
+    int saved = errno; free(b.data); errno = saved; return -1;
+  }
+  b.data[b.length] = '\0';
+  *output = b.data; *length = b.length;
   return 0;
 }

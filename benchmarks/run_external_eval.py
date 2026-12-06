@@ -210,14 +210,14 @@ class External:
                 r=self.invoke(c,sink,joblog=log,detail=True)
                 (self.out/'diagnostics'/(c['config_hash']+'.stderr')).write_bytes(r['stderr'])
                 tags={k:c[k] for k in ('config_hash','experiment','workload','variant','workers','block')}
-                d=dict(**tags,status='OK' if not r['exit_code'] and not r['timeout'] else 'ERROR',parser_tasks=self.inputs[c['workload']]['parser_tasks'],batches='',workers_assigned='',gp_jobs='',observed_max_concurrency='',cpu_cores_mean='',record_warnings=r['stderr'].decode(errors='replace') if log else '')
+                d=dict(**tags,status='OK' if not r['exit_code'] and not r['timeout'] else 'ERROR',parser_tasks=self.inputs[c['workload']]['parser_tasks'],batches='',workers_assigned='',executors_assigned='',worker_threads='',gp_jobs='',observed_max_concurrency='',cpu_cores_mean='',record_warnings=r['stderr'].decode(errors='replace') if log else '')
                 if log and log.exists():
                     import csv
                     with log.open(newline='') as f:jobs=list(csv.DictReader(f,delimiter='\t'))
                     d.update(gp_jobs=len(jobs),observed_max_concurrency=concurrency(jobs))
                     if any(int(j['Exitval']) or int(j['Signal']) for j in jobs):d['status']='ERROR'
                 elif not log and d['status']=='OK':
-                    m=json.loads(r['stderr']);d.update(batches=m['submitted'],workers_assigned=sum(w['tasks']>0 for w in m['workers']))
+                    m=json.loads(r['stderr']);d.update(batches=m['submitted'],workers_assigned=0 if m.get('inline_execution') else sum(w['tasks']>0 for w in m['workers']),executors_assigned=sum(w['tasks']>0 for w in m['workers']),worker_threads=m.get('worker_threads',len(m['workers'])))
                     (self.out/'diagnostics'/(c['config_hash']+'.json')).write_text(json.dumps(m,indent=2)+'\n')
                 append_csv(self.out/'diagnostics.csv',d)
         self.summary()

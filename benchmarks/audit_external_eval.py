@@ -55,7 +55,10 @@ def audit(out):
             m=json.loads((out/'diagnostics'/(d['config_hash']+'.json')).read_text())
             assert m['spool_ns']==0 and m['submitted']==m['claimed']==m['written']==int(d['batches'])
             assert sum(w['tasks'] for w in m['workers'])==m['tasks']==int(d['parser_tasks'])
-            assert sum(w['tasks']>0 for w in m['workers'])==int(d['workers_assigned'])
+            assigned=sum(w['tasks']>0 for w in m['workers'])
+            assert (0 if m.get('inline_execution') else assigned)==int(d['workers_assigned'])
+            if d.get('executors_assigned'):assert assigned==int(d['executors_assigned'])
+            if d.get('worker_threads'):assert m.get('worker_threads',len(m['workers']))==int(d['worker_threads'])
     result=dict(provenance='PASS',raw_rows=len(raw),summary_rows=len(summary),correctness=dict(collections.Counter(r['status'] for r in checks)),missing=missing,
                 profile=meta['profile'],diagnostics=len(diagnostics),gp_joblogs=gp_logs,gp_cpu_memory='omitted; scope not validated')
     (out/'audit.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result,indent=2))
