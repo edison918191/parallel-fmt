@@ -1,0 +1,35 @@
+{
+  "small_uniform": {
+    "bytes": 10485965,
+    "paragraphs": 9688,
+    "words": 1240064,
+    "mean_words_per_paragraph": 128.0,
+    "sha256": "19eadb8916794ae8a7ba971aad8bd33d3ce3bfa78162d63addb9d26beb2f65d0",
+    "target_mib": 10,
+    "archive": "datasets/small_uniform.txt.gz",
+    "archive_sha256": "8e5bc978487c167e49bd66ce3d164b2005e5ba46aa406843986bbbe90e10d035",
+    "gnu_output_sha256": "58ccd6a6d17432f17152f6809cefdbbd899745bd477de4bcccf8a28a3ee089ec"
+  },
+  "large_uniform": {
+    "bytes": 104858431,
+    "paragraphs": 96865,
+    "words": 12398720,
+    "mean_words_per_paragraph": 128.0,
+    "sha256": "eabc0dc2e348fbb61071c5bfbdb1f7a4e3d2c587e3f4ca9be0a91e1bde6a5cd2",
+    "target_mib": 100,
+    "archive": "datasets/large_uniform.txt.gz",
+    "archive_sha256": "3e883ebd191bd408fedd891de64b6d64c9d67ca7e032ce0a648799cdec9adefb",
+    "gnu_output_sha256": "06f9ba6cd071a9f9fd243390590778fae4d9a068c438f4d74893cc216d4f9651"
+  },
+  "large_skewed": {
+    "bytes": 104874635,
+    "paragraphs": 96880,
+    "words": 12400640,
+    "mean_words_per_paragraph": 128.0,
+    "sha256": "43bf412d42072c55ffbef58fa3d1c260df4fca632cee021006cd5843aeab145c",
+    "target_mib": 100,
+    "archive": "datasets/large_skewed.txt.gz",
+    "archive_sha256": "c85754d3bf2364e610aa2ac1772c4efb607bf8ab3c2dac035a68fca99a24ae11",
+    "gnu_output_sha256": "11fa9ea00546082655bf51c3ad3d65f2688dc6003563f2aad5a323f1148634a2"
+  }
+}
